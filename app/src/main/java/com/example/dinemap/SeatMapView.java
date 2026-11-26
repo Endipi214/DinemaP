@@ -2,8 +2,10 @@ package com.example.dinemap;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
@@ -17,6 +19,7 @@ final class SeatMapView extends View {
     private final float density;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path screen = new Path();
+    private final Shader roomLight;
     private final Typeface bold = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private final CinemaState state;
     private final MapViewport viewport;
@@ -29,6 +32,8 @@ final class SeatMapView extends View {
         super(context);
         this.state = state;
         room = state.room;
+        roomLight = new LinearGradient(0, 0, 0, room.height, 0xFF223248,
+                Palette.PANEL, Shader.TileMode.CLAMP);
         viewport = new MapViewport(room.width, room.height);
         density = getResources().getDisplayMetrics().density;
         setContentDescription("Sơ đồ ghế phòng chiếu");
@@ -131,28 +136,36 @@ final class SeatMapView extends View {
     }
 
     private void drawRoom(Canvas canvas) {
-        paint.setColor(Palette.PANEL);
-        canvas.drawRoundRect(4, 4, room.width - 4, room.height - 4, 23, 23, paint);
+        paint.setColor(Palette.TEXT);
+        paint.setShader(roomLight);
+        canvas.drawRoundRect(4, 4, room.width - 4, room.height - 4, 28, 28, paint);
+        paint.setShader(null);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(2);
         paint.setColor(Palette.BORDER);
-        canvas.drawRoundRect(4, 4, room.width - 4, room.height - 4, 23, 23, paint);
+        canvas.drawRoundRect(4, 4, room.width - 4, room.height - 4, 28, 28, paint);
         paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeWidth(16);
-        paint.setColor(0x304EA8E8);
+        paint.setStrokeWidth(28);
+        paint.setColor(0x184EA8E8);
         canvas.drawPath(screen, paint);
-        paint.setStrokeWidth(5);
-        paint.setColor(0xFFADDBFF);
+        paint.setStrokeWidth(14);
+        paint.setColor(0x3D65BFFF);
+        canvas.drawPath(screen, paint);
+        paint.setStrokeWidth(4);
+        paint.setColor(0xFFB9E4FF);
         canvas.drawPath(screen, paint);
         paint.setStyle(Paint.Style.FILL);
         label(canvas, "MÀN CHIẾU", room.width / 2, 65, 23, Palette.TEXT);
 
         for (float aisle : room.aisleCenters) {
-            paint.setColor(0xFF202C3E);
+            paint.setColor(0xFF111A29);
             canvas.drawRoundRect(aisle - 12, 111, aisle + 12, room.height - 33, 12, 12, paint);
-            paint.setColor(0xFFB28254);
             for (int row = 0; row < room.rowY.length; row++) {
-                canvas.drawCircle(aisle, room.rowY[row] + 12, 2.3f, paint);
+                float y = room.rowY[row] + 12;
+                paint.setColor(0x46FFC36A);
+                canvas.drawRoundRect(aisle - 6, y - 3, aisle + 6, y + 3, 3, 3, paint);
+                paint.setColor(0xFFE7A85D);
+                canvas.drawRoundRect(aisle - 3, y - 1, aisle + 3, y + 1, 1, 1, paint);
             }
         }
 
@@ -175,21 +188,30 @@ final class SeatMapView extends View {
         float right = seat.x + seat.width;
         float bottom = seat.y + Auditorium.SEAT_DEPTH;
         boolean selected = state.isSelected(seat);
+        if (selected) {
+            paint.setColor(0x50FFC36A);
+            canvas.drawRoundRect(seat.x - 3, seat.y - 3, right + 3, bottom + 3, 8, 8, paint);
+        }
         paint.setColor(Palette.seatColor(seat.status, selected));
-        canvas.drawRoundRect(seat.x, seat.y, right, bottom, 6, 6, paint);
-        paint.setColor(0x660B1019);
-        paint.setStrokeWidth(3);
-        canvas.drawLine(seat.x + 5, bottom - 4, right - 5, bottom - 4, paint);
+        canvas.drawRoundRect(seat.x, seat.y, right, bottom, 7, 7, paint);
+        paint.setColor(0x330B1019);
+        canvas.drawRoundRect(seat.x + 2, bottom - 7, right - 2, bottom, 4, 4, paint);
+        paint.setColor(0x4AFFFFFF);
+        paint.setStrokeWidth(2);
+        canvas.drawLine(seat.x + 6, seat.y + 3, right - 6, seat.y + 3, paint);
         if (seat.type == Auditorium.Type.VIP) {
-            paint.setColor(Palette.SELECTED);
-            canvas.drawLine(seat.x + 6, seat.y + 3, right - 6, seat.y + 3, paint);
+            paint.setColor(0xD9342632);
+            canvas.drawLine(seat.x + 4, seat.y + 7, seat.x + 4, bottom - 5, paint);
+            canvas.drawLine(right - 4, seat.y + 7, right - 4, bottom - 5, paint);
         } else if (seat.type == Auditorium.Type.COUPLE) {
+            paint.setColor(0x99324450);
             canvas.drawLine(seat.centerX(), seat.y + 5, seat.centerX(), bottom - 7, paint);
         }
 
         float x = seat.centerX();
         float y = seat.centerY() - 1;
         paint.setColor(Palette.BACKGROUND);
+        paint.setStrokeWidth(2.5f);
         if (selected) {
             canvas.drawLine(x - 4, y, x - 1, y + 3, paint);
             canvas.drawLine(x - 1, y + 3, x + 5, y - 4, paint);
