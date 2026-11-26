@@ -16,10 +16,13 @@ final class MapViewport {
         if (width <= 0 || height <= 0) {
             return;
         }
+        float x = minScale == 0 ? worldWidth / 2 : worldX(this.width / 2);
+        float y = minScale == 0 ? worldHeight / 2 : worldY(this.height / 2);
+        float zoom = minScale == 0 ? 1 : scale / minScale;
         this.width = width;
         this.height = height;
         minScale = Math.min(width / worldWidth, height / worldHeight) * 0.96f;
-        center(worldWidth / 2, worldHeight / 2, minScale);
+        center(x, y, zoom * minScale);
     }
 
     float worldX(float viewX) {

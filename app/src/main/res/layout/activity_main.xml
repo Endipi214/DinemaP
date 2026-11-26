@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent">
@@ -107,25 +108,103 @@
                 android:textAllCaps="false" />
         </LinearLayout>
 
-        <FrameLayout
-            android:id="@+id/map_host"
+        <androidx.coordinatorlayout.widget.CoordinatorLayout
+            android:id="@+id/map_and_sheet"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1">
 
-            <TextView
-                android:id="@+id/empty_filter"
-                android:layout_width="wrap_content"
+            <FrameLayout
+                android:id="@+id/map_host"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent">
+
+                <TextView
+                    android:id="@+id/empty_filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="top|center_horizontal"
+                    android:layout_margin="12dp"
+                    android:accessibilityLiveRegion="polite"
+                    android:background="#EB151D2A"
+                    android:paddingHorizontal="16dp"
+                    android:paddingVertical="10dp"
+                    android:text="@string/no_matching_seats"
+                    android:textColor="#F2F4F7"
+                    android:visibility="gone" />
+            </FrameLayout>
+
+            <LinearLayout
+                android:id="@+id/selection_sheet"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_gravity="top|center_horizontal"
-                android:layout_margin="12dp"
-                android:accessibilityLiveRegion="polite"
-                android:background="#EB151D2A"
-                android:paddingHorizontal="16dp"
-                android:paddingVertical="10dp"
-                android:text="Không có ghế phù hợp"
-                android:textColor="#F2F4F7"
-                android:visibility="gone" />
-        </FrameLayout>
+                android:background="@drawable/selection_sheet_background"
+                android:orientation="vertical"
+                app:behavior_hideable="false"
+                app:behavior_peekHeight="72dp"
+                app:layout_behavior="@string/bottom_sheet_behavior">
+
+                <LinearLayout
+                    android:id="@+id/sheet_header"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="?attr/selectableItemBackground"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:minHeight="72dp"
+                    android:paddingHorizontal="20dp"
+                    android:paddingVertical="12dp">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="sans-serif-medium"
+                            android:text="@string/selected_seats"
+                            android:textColor="#F2F4F7"
+                            android:textSize="16sp" />
+
+                        <TextView
+                            android:id="@+id/selection_summary"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:accessibilityLiveRegion="polite"
+                            android:text="@string/selection_empty"
+                            android:textColor="#A8B6C9"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/sheet_action"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:paddingStart="12dp"
+                        android:text="@string/expand_selection"
+                        android:textColor="#FFC36A"
+                        android:textSize="13sp" />
+                </LinearLayout>
+
+                <androidx.core.widget.NestedScrollView
+                    android:id="@+id/selection_details"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:clipToPadding="false"
+                    android:paddingHorizontal="12dp"
+                    android:paddingBottom="8dp">
+
+                    <LinearLayout
+                        android:id="@+id/selection_rows"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+                </androidx.core.widget.NestedScrollView>
+            </LinearLayout>
+        </androidx.coordinatorlayout.widget.CoordinatorLayout>
     </LinearLayout>
 </FrameLayout>

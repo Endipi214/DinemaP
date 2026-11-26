@@ -1,3 +1,14 @@
 <resources>
     <string name="app_name">DinemaP</string>
+    <string name="no_matching_seats">Không có ghế phù hợp</string>
+    <string name="selected_seats">Ghế đã chọn</string>
+    <string name="selection_empty">Chạm vào sơ đồ để chọn ghế</string>
+    <string name="selection_details_empty">Ghế bạn chọn sẽ hiện ở đây.</string>
+    <string name="selection_total">%1$d ghế · %2$s</string>
+    <string name="expand_selection">Mở rộng</string>
+    <string name="collapse_selection">Thu gọn</string>
+    <string name="locate_seat">Định vị ghế %1$s</string>
+    <string name="remove_seat">Bỏ ghế %1$s</string>
+    <string name="remove_seat_label">Bỏ</string>
+    <string name="seat_outside_filter">Ngoài bộ lọc</string>
 </resources>

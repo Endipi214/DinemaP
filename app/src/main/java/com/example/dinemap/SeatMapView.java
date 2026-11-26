@@ -6,12 +6,19 @@ import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.view.GestureDetector;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
+import androidx.annotation.NonNull;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
+import androidx.customview.widget.ExploreByTouchHelper;
+import java.util.List;
 import java.util.function.Consumer;
 
 final class SeatMapView extends View {
@@ -26,8 +33,10 @@ final class SeatMapView extends View {
     private final MapViewport viewport;
     private final GestureDetector gestures;
     private final ScaleGestureDetector scaling;
+    private final SeatAccessibility accessibility;
     private Consumer<Auditorium.Seat> onSeatTap;
     private ValueAnimator cameraAnimation;
+    private Auditorium.Seat focusedSeat;
     private boolean multiTouch;
 
     SeatMapView(Context context, CinemaState state) {
@@ -39,6 +48,8 @@ final class SeatMapView extends View {
         viewport = new MapViewport(room.width, room.height);
         density = getResources().getDisplayMetrics().density;
         setContentDescription("Sơ đồ ghế phòng chiếu");
+        accessibility = new SeatAccessibility();
+        ViewCompat.setAccessibilityDelegate(this, accessibility);
         gestures = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
             @Override
             public boolean onDown(MotionEvent event) {
@@ -67,6 +78,7 @@ final class SeatMapView extends View {
                 return true;
             }
         });
+        gestures.setOnDoubleTapListener(null);
         scaling = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             private float lastX, lastY;
 
@@ -103,7 +115,21 @@ final class SeatMapView extends View {
     }
 
     void reset() {
+        focusedSeat = null;
         animateCamera(room.width / 2, room.height / 2, viewport.fitScale());
+    }
+
+    void focusSeat(Auditorium.Seat seat) {
+        focusedSeat = seat;
+        animateCamera(seat.centerX(), seat.centerY(), viewport.fitScale() * 3f);
+    }
+
+    void refreshSeats() {
+        if (focusedSeat != null && !state.isSelected(focusedSeat)) {
+            focusedSeat = null;
+        }
+        accessibility.invalidateRoot();
+        invalidate();
     }
 
     private void animateCamera(float x, float y, float scale) {
@@ -149,6 +175,10 @@ final class SeatMapView extends View {
     public boolean onTouchEvent(MotionEvent event) {
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
             cancelCameraAnimation();
+            if (focusedSeat != null) {
+                focusedSeat = null;
+                invalidate();
+            }
             multiTouch = false;
         } else if (event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN) {
             multiTouch = true;
@@ -162,6 +192,24 @@ final class SeatMapView extends View {
     public boolean performClick() {
         super.performClick();
         return true;
+    }
+
+    @Override
+    public boolean dispatchHoverEvent(MotionEvent event) {
+        return accessibility.dispatchHoverEvent(event) || super.dispatchHoverEvent(event);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        return accessibility.dispatchKeyEvent(event) || super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    protected void onFocusChanged(boolean focused, int direction, Rect previous) {
+        super.onFocusChanged(focused, direction, previous);
+        if (accessibility != null) {
+            accessibility.onFocusChanged(focused, direction, previous);
+        }
     }
 
     @Override
@@ -270,6 +318,13 @@ final class SeatMapView extends View {
             paint.setColor(0xBA151D2A);
             canvas.drawRoundRect(seat.x - 3, seat.y - 3, right + 3, bottom + 3, 8, 8, paint);
         }
+        if (focusedSeat == seat || accessibility.getKeyboardFocusedVirtualViewId() == seat.index) {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2.5f);
+            paint.setColor(Palette.TEXT);
+            canvas.drawRoundRect(seat.x - 3, seat.y - 3, right + 3, bottom + 3, 8, 8, paint);
+            paint.setStyle(Paint.Style.FILL);
+        }
     }
 
     private void label(Canvas canvas, String text, float x, float baseline, float size, int color) {
@@ -277,5 +332,63 @@ final class SeatMapView extends View {
         paint.setTextSize(size);
         paint.setColor(color);
         canvas.drawText(text, x, baseline, paint);
+    }
+
+    private final class SeatAccessibility extends ExploreByTouchHelper {
+        SeatAccessibility() {
+            super(SeatMapView.this);
+        }
+
+        @Override
+        protected int getVirtualViewAt(float x, float y) {
+            Auditorium.Seat seat = room.hit(viewport.worldX(x), viewport.worldY(y));
+            return seat != null && state.matches(seat) ? seat.index : INVALID_ID;
+        }
+
+        @Override
+        protected void getVisibleVirtualViews(List<Integer> ids) {
+            for (Auditorium.Seat seat : room.seats) {
+                if (state.matches(seat) && viewport.screenX(seat.x) < getWidth()
+                        && viewport.screenX(seat.x + seat.width) > 0
+                        && viewport.screenY(seat.y) < getHeight()
+                        && viewport.screenY(seat.y + Auditorium.SEAT_DEPTH) > 0) {
+                    ids.add(seat.index);
+                }
+            }
+        }
+
+        @Override
+        protected void onPopulateNodeForVirtualView(int id, @NonNull AccessibilityNodeInfoCompat node) {
+            Auditorium.Seat seat = room.seats.get(id);
+            boolean selected = state.isSelected(seat);
+            node.setText(seat.id + " · " + seat.type.label);
+            node.setStateDescription(selected ? "Đang chọn" : seat.status.label);
+            node.setBoundsInParent(new Rect((int) viewport.screenX(seat.x), (int) viewport.screenY(seat.y),
+                    (int) Math.ceil(viewport.screenX(seat.x + seat.width)),
+                    (int) Math.ceil(viewport.screenY(seat.y + Auditorium.SEAT_DEPTH))));
+            if (seat.status == Auditorium.Status.AVAILABLE && state.matches(seat)) {
+                node.setClassName("android.widget.CompoundButton");
+                node.setCheckable(true);
+                node.setChecked(selected);
+                node.setClickable(true);
+                node.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK);
+            }
+        }
+
+        @Override
+        protected boolean onPerformActionForVirtualView(int id, int action, android.os.Bundle arguments) {
+            Auditorium.Seat seat = room.seats.get(id);
+            if (action == AccessibilityNodeInfoCompat.ACTION_CLICK && onSeatTap != null
+                    && state.matches(seat) && seat.status == Auditorium.Status.AVAILABLE) {
+                onSeatTap.accept(seat);
+                return true;
+            }
+            return false;
+        }
+
+        @Override
+        protected void onVirtualViewKeyboardFocusChanged(int id, boolean focused) {
+            invalidate();
+        }
     }
 }
