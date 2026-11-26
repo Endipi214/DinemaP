@@ -1,6 +1,10 @@
 package com.example.dinemap;
 
+import android.graphics.Insets;
 import android.os.Bundle;
+import android.view.WindowInsets;
+import android.widget.FrameLayout;
+import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 
 public final class MainActivity extends AppCompatActivity {
@@ -8,14 +12,23 @@ public final class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
-        android.widget.FrameLayout root = findViewById(R.id.root);
+        FrameLayout root = findViewById(R.id.root);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
-            android.graphics.Insets safe = insets.getInsets(
-                    android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
+            Insets safe = insets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
             return insets;
         });
         root.setBackgroundColor(Palette.BACKGROUND);
-        root.addView(new SeatMapView(this, new Auditorium()));
+        CinemaState state = new CinemaState();
+        SeatMapView map = new SeatMapView(this, state);
+        map.setOnSeatTap(seat -> {
+            if (state.toggle(seat)) {
+                map.invalidate();
+            } else {
+                Toast.makeText(this, seat.id + " · " + seat.status.label, Toast.LENGTH_SHORT).show();
+            }
+        });
+        root.addView(map);
     }
 }
