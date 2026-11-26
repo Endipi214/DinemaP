@@ -1,5 +1,6 @@
 package com.example.dinemap;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
@@ -26,6 +27,7 @@ final class SeatMapView extends View {
     private final GestureDetector gestures;
     private final ScaleGestureDetector scaling;
     private Consumer<Auditorium.Seat> onSeatTap;
+    private ValueAnimator cameraAnimation;
     private boolean multiTouch;
 
     SeatMapView(Context context, CinemaState state) {
@@ -96,7 +98,47 @@ final class SeatMapView extends View {
     @Override
     protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
         super.onSizeChanged(width, height, oldWidth, oldHeight);
+        cancelCameraAnimation();
         viewport.resize(width, height);
+    }
+
+    void reset() {
+        animateCamera(room.width / 2, room.height / 2, viewport.fitScale());
+    }
+
+    private void animateCamera(float x, float y, float scale) {
+        cancelCameraAnimation();
+        float startScale = viewport.scale;
+        float startLeft = viewport.left;
+        float startTop = viewport.top;
+        viewport.center(x, y, scale);
+        float targetScale = viewport.scale;
+        float targetLeft = viewport.left;
+        float targetTop = viewport.top;
+        viewport.position(startScale, startLeft, startTop);
+        cameraAnimation = ValueAnimator.ofFloat(0, 1);
+        cameraAnimation.setDuration(320);
+        cameraAnimation.addUpdateListener(animation -> {
+            float progress = animation.getAnimatedFraction();
+            viewport.position(startScale + (targetScale - startScale) * progress,
+                    startLeft + (targetLeft - startLeft) * progress,
+                    startTop + (targetTop - startTop) * progress);
+            invalidate();
+        });
+        cameraAnimation.start();
+    }
+
+    private void cancelCameraAnimation() {
+        if (cameraAnimation != null) {
+            cameraAnimation.cancel();
+            cameraAnimation = null;
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        cancelCameraAnimation();
+        super.onDetachedFromWindow();
     }
 
     void setOnSeatTap(Consumer<Auditorium.Seat> listener) {
@@ -106,6 +148,7 @@ final class SeatMapView extends View {
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            cancelCameraAnimation();
             multiTouch = false;
         } else if (event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN) {
             multiTouch = true;
@@ -222,6 +265,10 @@ final class SeatMapView extends View {
             canvas.drawLine(x + 4, y - 4, x - 4, y + 4, paint);
         } else if (viewport.scale * Auditorium.PITCH / density >= 26f) {
             label(canvas, seat.id, x, y + 4, 11, Palette.BACKGROUND);
+        }
+        if (!state.matches(seat)) {
+            paint.setColor(0xBA151D2A);
+            canvas.drawRoundRect(seat.x - 3, seat.y - 3, right + 3, bottom + 3, 8, 8, paint);
         }
     }
 
