@@ -3,11 +3,8 @@ package com.example.dinemap;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.LinearGradient;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.Rect;
-import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.view.GestureDetector;
 import android.view.KeyEvent;
@@ -18,36 +15,46 @@ import androidx.annotation.NonNull;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
 import androidx.customview.widget.ExploreByTouchHelper;
+import java.text.NumberFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Consumer;
 
 final class SeatMapView extends View {
-    private static final Auditorium.Type[] TYPES = Auditorium.Type.values();
     private final Auditorium room;
     private final float density;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Path screen = new Path();
-    private final Shader roomLight;
     private final Typeface bold = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private final CinemaState state;
+    private final CinemaScene scene;
     private final MapViewport viewport;
     private final GestureDetector gestures;
     private final ScaleGestureDetector scaling;
     private final SeatAccessibility accessibility;
+    private final float[] anchor = new float[3];
+    private final float[] projected = new float[2];
+    private final NumberFormat currency = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("vi-VN"));
     private Consumer<Auditorium.Seat> onSeatTap;
+    private Consumer<Auditorium.Area> onAreaTap;
     private ValueAnimator cameraAnimation;
+    private float front, cameraX, cameraY;
     private Auditorium.Seat focusedSeat;
+    private Auditorium.Seat inspectedSeat;
+    private String inspectedTitle;
+    private String inspectedPrice;
     private boolean multiTouch;
 
     SeatMapView(Context context, CinemaState state) {
         super(context);
         this.state = state;
         room = state.room;
-        roomLight = new LinearGradient(0, 0, 0, room.height, 0xFF223248,
-                Palette.PANEL, Shader.TileMode.CLAMP);
+        cameraX = room.width / 2;
+        cameraY = room.height / 2;
         viewport = new MapViewport(room.width, room.height);
+        scene = new CinemaScene(state);
+        scene.fit(viewport);
         density = getResources().getDisplayMetrics().density;
-        setContentDescription("Sơ đồ ghế phòng chiếu");
+        setContentDescription(context.getString(R.string.map_description));
         accessibility = new SeatAccessibility();
         ViewCompat.setAccessibilityDelegate(this, accessibility);
         gestures = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
@@ -59,26 +66,43 @@ final class SeatMapView extends View {
             @Override
             public boolean onScroll(MotionEvent first, MotionEvent current, float dx, float dy) {
                 if (!multiTouch) {
-                    viewport.pan(-dx, -dy);
-                    invalidate();
+                    if (state.viewer == null) {
+                        viewport.pan(-dx, -dy);
+                        invalidate();
+                    } else {
+                        float radiansPerPixel = 1.9f / Math.min(getWidth(), getHeight());
+                        turn(dx * radiansPerPixel, -dy * radiansPerPixel);
+                    }
                 }
                 return true;
             }
 
             @Override
             public boolean onSingleTapUp(MotionEvent event) {
-                if (!multiTouch && onSeatTap != null) {
-                    Auditorium.Seat seat = room.hit(viewport.worldX(event.getX()),
-                            viewport.worldY(event.getY()));
-                    if (seat != null) {
+                if (!multiTouch && state.viewer == null) {
+                    float x = event.getX(), y = event.getY();
+                    if (state.area == null && onAreaTap != null) {
+                        Auditorium.Area area = scene.hitArea(viewport.worldX(x), viewport.worldY(y));
+                        if (area != null) {
+                            performClick();
+                            onAreaTap.accept(area);
+                        }
+                        return true;
+                    }
+                    Auditorium.Seat seat = hit(x, y);
+                    if (canPick(seat) && onSeatTap != null) {
                         performClick();
                         onSeatTap.accept(seat);
+                        showDetails(state.isSelected(seat) ? seat : null);
+                    } else {
+                        showDetails(null);
                     }
                 }
                 return true;
             }
         });
         gestures.setOnDoubleTapListener(null);
+        gestures.setIsLongpressEnabled(false);
         scaling = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             private float lastX, lastY;
 
@@ -93,7 +117,7 @@ final class SeatMapView extends View {
             public boolean onScale(ScaleGestureDetector detector) {
                 float x = detector.getFocusX();
                 float y = detector.getFocusY();
-                viewport.zoom(lastX, lastY, x, y, detector.getScaleFactor());
+                zoom(lastX, lastY, x, y, detector.getScaleFactor());
                 lastX = x;
                 lastY = y;
                 invalidate();
@@ -101,54 +125,159 @@ final class SeatMapView extends View {
             }
         });
         scaling.setQuickScaleEnabled(false);
-        float center = room.width / 2;
-        screen.moveTo(room.width * 0.19f, Auditorium.SCREEN_TOP + 12);
-        screen.quadTo(center, Auditorium.SCREEN_TOP - 9, room.width * 0.81f, Auditorium.SCREEN_TOP + 12);
-        paint.setTextAlign(Paint.Align.CENTER);
+    }
+
+    private void zoom(float oldX, float oldY, float newX, float newY, float factor) {
+        float x = viewport.worldX(oldX);
+        float y = viewport.worldY(oldY);
+        scene.unprojectAnchor(x, y, anchor);
+        float scale = viewport.limitScale(viewport.scale * factor);
+        setPose(scale);
+        scene.project(anchor[0], anchor[1], anchor[2], projected);
+        if (Float.isFinite(projected[0]) && Float.isFinite(projected[1])) {
+            viewport.placeAt(projected[0], projected[1], newX, newY, scale);
+        } else {
+            viewport.placeAt(x, y, newX, newY, scale);
+        }
+    }
+
+    private Auditorium.Seat hit(float x, float y) {
+        return scene.hit(viewport.worldX(x), viewport.worldY(y));
+    }
+
+    private boolean canPick(Auditorium.Seat seat) {
+        return seat != null && state.area != null && seat.area == state.area && state.matches(seat);
     }
 
     @Override
     protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
         super.onSizeChanged(width, height, oldWidth, oldHeight);
-        cancelCameraAnimation();
-        viewport.resize(width, height);
+        boolean firstLayout = oldWidth <= 0 || oldHeight <= 0;
+        if (state.viewer == null || firstLayout) {
+            viewport.resize(width, height);
+        }
+        if (firstLayout) {
+            navigate(null, false);
+        }
+        if (state.viewer != null && width > 0 && height > 0) {
+            scene.fromSeat(state.viewer, width, height);
+        }
     }
 
     void reset() {
+        if (state.viewer != null) {
+            scene.resetLook();
+            postInvalidateOnAnimation();
+            return;
+        }
         focusedSeat = null;
-        animateCamera(room.width / 2, room.height / 2, viewport.fitScale());
+        showDetails(null);
+        navigate(null, true);
     }
 
     void focusSeat(Auditorium.Seat seat) {
         focusedSeat = seat;
-        animateCamera(seat.centerX(), seat.centerY(), viewport.fitScale() * 3f);
+        showDetails(seat);
+        navigate(seat, true);
+    }
+
+    void updateViewer() {
+        if (state.viewer != null && movingCamera()) {
+            navigate(null, false);
+        }
+        cancelCameraAnimation();
+        if (state.viewer == null) {
+            if (viewport.fitScale() > 0) {
+                setPose(viewport.scale);
+            }
+            setContentDescription(getContext().getString(R.string.map_description));
+        } else {
+            if (getWidth() > 0 && getHeight() > 0) {
+                scene.fromSeat(state.viewer, getWidth(), getHeight());
+            }
+            setContentDescription(getContext().getString(R.string.seat_view_title, state.viewer.id));
+        }
+        accessibility.invalidateRoot();
+        invalidate();
     }
 
     void refreshSeats() {
         if (focusedSeat != null && !state.isSelected(focusedSeat)) {
             focusedSeat = null;
         }
+        if (inspectedSeat != null && !state.isSelected(inspectedSeat)) {
+            showDetails(null);
+        }
         accessibility.invalidateRoot();
         invalidate();
     }
 
-    private void animateCamera(float x, float y, float scale) {
+    private void showDetails(Auditorium.Seat seat) {
+        inspectedSeat = seat;
+        if (seat != null) {
+            inspectedTitle = seat.id + " · Ghế " + seat.type.label;
+            inspectedPrice = currency.format(seat.type.price);
+        }
+        invalidate();
+    }
+
+    private void setPose(float scale) {
+        scene.map(scale / viewport.fitScale(), front, cameraX, cameraY, viewport);
+    }
+
+    private void navigate(Auditorium.Seat seat, boolean animate) {
+        if (viewport.fitScale() <= 0) {
+            return;
+        }
         cancelCameraAnimation();
-        float startScale = viewport.scale;
-        float startLeft = viewport.left;
-        float startTop = viewport.top;
-        viewport.center(x, y, scale);
-        float targetScale = viewport.scale;
-        float targetLeft = viewport.left;
-        float targetTop = viewport.top;
-        viewport.position(startScale, startLeft, startTop);
+        float startRatio = viewport.scale / viewport.fitScale();
+        float startX = viewport.worldX(getWidth() / 2f), startY = viewport.worldY(getHeight() / 2f);
+        float startFront = front, startCameraX = cameraX, startCameraY = cameraY;
+        Auditorium.Area area = state.area;
+        float endFront = area == null ? 0 : 1;
+        float endCameraX = area == null ? room.width / 2 : area.centerX();
+        float endCameraY = area == null ? room.height / 2 : area.centerY();
+        float endX = viewport.fitCenterX(), endY = viewport.fitCenterY(), endRatio = 1;
+        scene.map(area == null ? 1 : 2.8f, endFront, endCameraX, endCameraY, viewport);
+        if (area != null) {
+            CinemaScene.Bounds bounds = scene.seatGroupBounds(area);
+            float scale = Math.min(getWidth() / ((bounds.right - bounds.left) * 1.09f),
+                    getHeight() / ((bounds.bottom - bounds.top) * 1.19f));
+            endRatio = viewport.limitScale(scale) / viewport.fitScale();
+            endX = (bounds.left + bounds.right) / 2;
+            endY = (bounds.top + bounds.bottom) / 2;
+            if (seat != null) {
+                float[] marker = scene.chair(seat).marker;
+                endX = marker[0];
+                endY = marker[1];
+                endRatio = Math.max(endRatio, Math.min(6, startRatio));
+            }
+        }
+        final float targetRatio = endRatio, targetX = endX, targetY = endY;
+        if (!animate) {
+            front = endFront;
+            cameraX = endCameraX;
+            cameraY = endCameraY;
+            setPose(targetRatio * viewport.fitScale());
+            viewport.center(targetX, targetY, targetRatio * viewport.fitScale());
+            return;
+        }
+        setPose(viewport.scale);
         cameraAnimation = ValueAnimator.ofFloat(0, 1);
-        cameraAnimation.setDuration(320);
+        cameraAnimation.setDuration(680);
         cameraAnimation.addUpdateListener(animation -> {
             float progress = animation.getAnimatedFraction();
-            viewport.position(startScale + (targetScale - startScale) * progress,
-                    startLeft + (targetLeft - startLeft) * progress,
-                    startTop + (targetTop - startTop) * progress);
+            front = startFront + (endFront - startFront) * progress;
+            cameraX = startCameraX + (endCameraX - startCameraX) * progress;
+            cameraY = startCameraY + (endCameraY - startCameraY) * progress;
+            float animatedScale = viewport.fitScale() * startRatio
+                    * (float) Math.pow(targetRatio / startRatio, progress);
+            setPose(animatedScale);
+            viewport.center(startX + (targetX - startX) * progress, startY + (targetY - startY) * progress,
+                    animatedScale);
+            if (progress == 1f) {
+                accessibility.invalidateRoot();
+            }
             invalidate();
         });
         cameraAnimation.start();
@@ -171,10 +300,20 @@ final class SeatMapView extends View {
         onSeatTap = listener;
     }
 
+    void setOnAreaTap(Consumer<Auditorium.Area> listener) {
+        onAreaTap = listener;
+    }
+
+    private boolean movingCamera() {
+        return cameraAnimation != null && cameraAnimation.isRunning();
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (movingCamera()) {
+            return true;
+        }
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-            cancelCameraAnimation();
             if (focusedSeat != null) {
                 focusedSeat = null;
                 invalidate();
@@ -183,7 +322,9 @@ final class SeatMapView extends View {
         } else if (event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN) {
             multiTouch = true;
         }
-        scaling.onTouchEvent(event);
+        if (state.viewer == null) {
+            scaling.onTouchEvent(event);
+        }
         gestures.onTouchEvent(event);
         return true;
     }
@@ -201,7 +342,30 @@ final class SeatMapView extends View {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (state.viewer != null && event.getAction() == KeyEvent.ACTION_DOWN) {
+            switch (event.getKeyCode()) {
+                case KeyEvent.KEYCODE_DPAD_LEFT:
+                    turn(-0.16f, 0);
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_RIGHT:
+                    turn(0.16f, 0);
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_UP:
+                    turn(0, 0.16f);
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_DOWN:
+                    turn(0, -0.16f);
+                    return true;
+                default:
+                    break;
+            }
+        }
         return accessibility.dispatchKeyEvent(event) || super.dispatchKeyEvent(event);
+    }
+
+    private void turn(float yaw, float pitch) {
+        scene.moveLook(yaw, pitch);
+        postInvalidateOnAnimation();
     }
 
     @Override
@@ -216,122 +380,57 @@ final class SeatMapView extends View {
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         canvas.drawColor(Palette.BACKGROUND);
+        if (state.viewer != null) {
+            if (getWidth() > 0 && getHeight() > 0) {
+                scene.drawSeatView(canvas, state.viewer, getWidth(), getHeight());
+            }
+            return;
+        }
         canvas.save();
         canvas.translate(viewport.left, viewport.top);
         canvas.scale(viewport.scale, viewport.scale);
-        drawRoom(canvas);
-        for (Auditorium.Seat seat : room.seats) {
-            drawSeat(canvas, seat);
-        }
+        scene.draw(canvas, viewport.worldX(0), viewport.worldY(0), viewport.worldX(getWidth()),
+                viewport.worldY(getHeight()), viewport.scale / density, focusedSeat,
+                accessibility.getKeyboardFocusedVirtualViewId());
         canvas.restore();
+        drawDetails(canvas);
     }
 
-    private void drawRoom(Canvas canvas) {
-        paint.setColor(Palette.TEXT);
-        paint.setShader(roomLight);
-        canvas.drawRoundRect(4, 4, room.width - 4, room.height - 4, 28, 28, paint);
-        paint.setShader(null);
+    private void drawDetails(Canvas canvas) {
+        if (inspectedSeat == null || viewport.scale < viewport.fitScale() * 1.25f) {
+            return;
+        }
+        CinemaScene.ProjectedMesh chair = scene.chair(inspectedSeat);
+        float x = viewport.screenX(chair.marker[0]);
+        float top = viewport.screenY(chair.top);
+        float bottom = viewport.screenY(chair.bottom);
+        if (x < 0 || x > getWidth() || bottom < 0 || top > getHeight()) {
+            return;
+        }
+        float width = 139 * density;
+        float height = 52 * density;
+        float left = Math.max(6 * density, Math.min(x - width / 2, getWidth() - width - 6 * density));
+        boolean above = top > height + 12 * density;
+        float y = above ? top - height - 9 * density : bottom + 9 * density;
+        y = Math.max(6 * density, Math.min(y, getHeight() - height - 6 * density));
+        paint.setColor(0xFFAD7D4C);
+        paint.setStrokeWidth(density);
+        float edge = above ? y + height : y;
+        canvas.drawLine(x, edge, x, above ? top : bottom, paint);
+        paint.setColor(0xFF161929);
+        canvas.drawRoundRect(left, y, left + width, y + height, 11 * density, 11 * density, paint);
+        paint.setColor(0xFFAD7D4C);
         paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(2);
-        paint.setColor(Palette.BORDER);
-        canvas.drawRoundRect(4, 4, room.width - 4, room.height - 4, 28, 28, paint);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeWidth(28);
-        paint.setColor(0x184EA8E8);
-        canvas.drawPath(screen, paint);
-        paint.setStrokeWidth(14);
-        paint.setColor(0x3D65BFFF);
-        canvas.drawPath(screen, paint);
-        paint.setStrokeWidth(4);
-        paint.setColor(0xFFB9E4FF);
-        canvas.drawPath(screen, paint);
+        paint.setStrokeWidth(density);
+        canvas.drawRoundRect(left, y, left + width, y + height, 11 * density, 11 * density, paint);
         paint.setStyle(Paint.Style.FILL);
-        label(canvas, "MÀN CHIẾU", room.width / 2, 65, 23, Palette.TEXT);
-
-        for (float aisle : room.aisleCenters) {
-            paint.setColor(0xFF111A29);
-            canvas.drawRoundRect(aisle - 12, 111, aisle + 12, room.height - 33, 12, 12, paint);
-            for (int row = 0; row < room.rowY.length; row++) {
-                float y = room.rowY[row] + 12;
-                paint.setColor(0x46FFC36A);
-                canvas.drawRoundRect(aisle - 6, y - 3, aisle + 6, y + 3, 3, 3, paint);
-                paint.setColor(0xFFE7A85D);
-                canvas.drawRoundRect(aisle - 3, y - 1, aisle + 3, y + 1, 1, 1, paint);
-            }
-        }
-
-        for (int row = 0; row < room.rowY.length; row++) {
-            float y = room.rowY[row] + 20;
-            label(canvas, room.rowLabels[row], 24, y, 17, Palette.MUTED);
-            label(canvas, room.rowLabels[row], room.width - 24, y, 17, Palette.MUTED);
-        }
-        for (Auditorium.Type type : TYPES) {
-            float y = room.zoneY[type.ordinal()] - 15;
-            paint.setColor(Palette.BORDER);
-            paint.setStrokeWidth(2);
-            canvas.drawLine(55, y - 5, room.width / 2 - 85, y - 5, paint);
-            canvas.drawLine(room.width / 2 + 85, y - 5, room.width - 55, y - 5, paint);
-            label(canvas, type.zoneLabel, room.width / 2, y, 18, Palette.MUTED);
-        }
-    }
-
-    private void drawSeat(Canvas canvas, Auditorium.Seat seat) {
-        float right = seat.x + seat.width;
-        float bottom = seat.y + Auditorium.SEAT_DEPTH;
-        boolean selected = state.isSelected(seat);
-        if (selected) {
-            paint.setColor(0x50FFC36A);
-            canvas.drawRoundRect(seat.x - 3, seat.y - 3, right + 3, bottom + 3, 8, 8, paint);
-        }
-        paint.setColor(Palette.seatColor(seat.status, selected));
-        canvas.drawRoundRect(seat.x, seat.y, right, bottom, 7, 7, paint);
-        paint.setColor(0x330B1019);
-        canvas.drawRoundRect(seat.x + 2, bottom - 7, right - 2, bottom, 4, 4, paint);
-        paint.setColor(0x4AFFFFFF);
-        paint.setStrokeWidth(2);
-        canvas.drawLine(seat.x + 6, seat.y + 3, right - 6, seat.y + 3, paint);
-        if (seat.type == Auditorium.Type.VIP) {
-            paint.setColor(0xD9342632);
-            canvas.drawLine(seat.x + 4, seat.y + 7, seat.x + 4, bottom - 5, paint);
-            canvas.drawLine(right - 4, seat.y + 7, right - 4, bottom - 5, paint);
-        } else if (seat.type == Auditorium.Type.COUPLE) {
-            paint.setColor(0x99324450);
-            canvas.drawLine(seat.centerX(), seat.y + 5, seat.centerX(), bottom - 7, paint);
-        }
-
-        float x = seat.centerX();
-        float y = seat.centerY() - 1;
-        paint.setColor(Palette.BACKGROUND);
-        paint.setStrokeWidth(2.5f);
-        if (selected) {
-            canvas.drawLine(x - 4, y, x - 1, y + 3, paint);
-            canvas.drawLine(x - 1, y + 3, x + 5, y - 4, paint);
-        } else if (seat.status == Auditorium.Status.BOOKED) {
-            canvas.drawLine(x - 4, y, x + 4, y, paint);
-        } else if (seat.status == Auditorium.Status.LOCKED) {
-            canvas.drawLine(x - 4, y - 4, x + 4, y + 4, paint);
-            canvas.drawLine(x + 4, y - 4, x - 4, y + 4, paint);
-        } else if (viewport.scale * Auditorium.PITCH / density >= 26f) {
-            label(canvas, seat.id, x, y + 4, 11, Palette.BACKGROUND);
-        }
-        if (!state.matches(seat)) {
-            paint.setColor(0xBA151D2A);
-            canvas.drawRoundRect(seat.x - 3, seat.y - 3, right + 3, bottom + 3, 8, 8, paint);
-        }
-        if (focusedSeat == seat || accessibility.getKeyboardFocusedVirtualViewId() == seat.index) {
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(2.5f);
-            paint.setColor(Palette.TEXT);
-            canvas.drawRoundRect(seat.x - 3, seat.y - 3, right + 3, bottom + 3, 8, 8, paint);
-            paint.setStyle(Paint.Style.FILL);
-        }
-    }
-
-    private void label(Canvas canvas, String text, float x, float baseline, float size, int color) {
         paint.setTypeface(bold);
-        paint.setTextSize(size);
-        paint.setColor(color);
-        canvas.drawText(text, x, baseline, paint);
+        paint.setTextSize(13 * density);
+        paint.setColor(Palette.TEXT);
+        canvas.drawText(inspectedTitle, left + 11 * density, y + 20 * density, paint);
+        paint.setTextSize(12 * density);
+        paint.setColor(Palette.SELECTED);
+        canvas.drawText(inspectedPrice, left + 11 * density, y + 38 * density, paint);
     }
 
     private final class SeatAccessibility extends ExploreByTouchHelper {
@@ -340,18 +439,40 @@ final class SeatMapView extends View {
         }
 
         @Override
+        protected void onPopulateNodeForHost(@NonNull AccessibilityNodeInfoCompat node) {
+            if (state.area == null) {
+                node.setCollectionInfo(AccessibilityNodeInfoCompat.CollectionInfoCompat.obtain(
+                        Auditorium.Type.values().length, Auditorium.BLOCKS.length, false));
+            }
+        }
+
+        @Override
         protected int getVirtualViewAt(float x, float y) {
-            Auditorium.Seat seat = room.hit(viewport.worldX(x), viewport.worldY(y));
-            return seat != null && state.matches(seat) ? seat.index : INVALID_ID;
+            if (state.viewer != null || movingCamera()) {
+                return INVALID_ID;
+            }
+            if (state.area == null) {
+                Auditorium.Area area = scene.hitArea(viewport.worldX(x), viewport.worldY(y));
+                return area == null ? INVALID_ID : room.seats.size() + area.index;
+            }
+            Auditorium.Seat seat = hit(x, y);
+            return canPick(seat) ? seat.index : INVALID_ID;
         }
 
         @Override
         protected void getVisibleVirtualViews(List<Integer> ids) {
+            if (state.viewer != null || movingCamera()) {
+                return;
+            }
+            if (state.area == null) {
+                for (Auditorium.Area area : room.areas) {
+                    ids.add(room.seats.size() + area.index);
+                }
+                return;
+            }
             for (Auditorium.Seat seat : room.seats) {
-                if (state.matches(seat) && viewport.screenX(seat.x) < getWidth()
-                        && viewport.screenX(seat.x + seat.width) > 0
-                        && viewport.screenY(seat.y) < getHeight()
-                        && viewport.screenY(seat.y + Auditorium.SEAT_DEPTH) > 0) {
+                if (canPick(seat) && scene.chair(seat).intersects(viewport.worldX(0), viewport.worldY(0),
+                        viewport.worldX(getWidth()), viewport.worldY(getHeight()))) {
                     ids.add(seat.index);
                 }
             }
@@ -359,14 +480,25 @@ final class SeatMapView extends View {
 
         @Override
         protected void onPopulateNodeForVirtualView(int id, @NonNull AccessibilityNodeInfoCompat node) {
+            if (id >= room.seats.size()) {
+                Auditorium.Area area = room.areas.get(id - room.seats.size());
+                node.setText(area.type.label);
+                node.setClassName("android.widget.Button");
+                node.setCollectionItemInfo(AccessibilityNodeInfoCompat.CollectionItemInfoCompat.obtain(
+                        area.type.ordinal(), 1, area.index % Auditorium.BLOCKS.length, 1, false));
+                node.setBoundsInParent(screenBounds(scene.areaBounds(area)));
+                if (state.area == null && state.viewer == null) {
+                    node.setClickable(true);
+                    node.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK);
+                }
+                return;
+            }
             Auditorium.Seat seat = room.seats.get(id);
             boolean selected = state.isSelected(seat);
             node.setText(seat.id + " · " + seat.type.label);
             node.setStateDescription(selected ? "Đang chọn" : seat.status.label);
-            node.setBoundsInParent(new Rect((int) viewport.screenX(seat.x), (int) viewport.screenY(seat.y),
-                    (int) Math.ceil(viewport.screenX(seat.x + seat.width)),
-                    (int) Math.ceil(viewport.screenY(seat.y + Auditorium.SEAT_DEPTH))));
-            if (seat.status == Auditorium.Status.AVAILABLE && state.matches(seat)) {
+            node.setBoundsInParent(screenBounds(scene.chair(seat)));
+            if (seat.status == Auditorium.Status.AVAILABLE && canPick(seat) && state.viewer == null) {
                 node.setClassName("android.widget.CompoundButton");
                 node.setCheckable(true);
                 node.setChecked(selected);
@@ -377,10 +509,20 @@ final class SeatMapView extends View {
 
         @Override
         protected boolean onPerformActionForVirtualView(int id, int action, android.os.Bundle arguments) {
+            if (action != AccessibilityNodeInfoCompat.ACTION_CLICK || state.viewer != null || movingCamera()) {
+                return false;
+            }
+            if (id >= room.seats.size()) {
+                if (state.area == null && onAreaTap != null) {
+                    onAreaTap.accept(room.areas.get(id - room.seats.size()));
+                    return true;
+                }
+                return false;
+            }
             Auditorium.Seat seat = room.seats.get(id);
-            if (action == AccessibilityNodeInfoCompat.ACTION_CLICK && onSeatTap != null
-                    && state.matches(seat) && seat.status == Auditorium.Status.AVAILABLE) {
+            if (onSeatTap != null && canPick(seat) && seat.status == Auditorium.Status.AVAILABLE) {
                 onSeatTap.accept(seat);
+                showDetails(state.isSelected(seat) ? seat : null);
                 return true;
             }
             return false;
@@ -390,5 +532,10 @@ final class SeatMapView extends View {
         protected void onVirtualViewKeyboardFocusChanged(int id, boolean focused) {
             invalidate();
         }
+    }
+
+    private Rect screenBounds(CinemaScene.Bounds bounds) {
+        return new Rect((int) viewport.screenX(bounds.left), (int) viewport.screenY(bounds.top),
+                (int) Math.ceil(viewport.screenX(bounds.right)), (int) Math.ceil(viewport.screenY(bounds.bottom)));
     }
 }

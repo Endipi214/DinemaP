@@ -1,10 +1,24 @@
 <resources>
     <string name="app_name">DinemaP</string>
+    <string name="room_details">Phòng A · DinemaP Landmark 81</string>
+    <string name="back">Quay lại</string>
+    <string name="seat_view_title">Góc nhìn ghế %1$s</string>
+    <string name="look_at_screen">Nhìn màn chiếu</string>
+    <string name="reset_view">Đặt lại</string>
+    <string name="seat_view_label">Xem góc nhìn</string>
+    <string name="seat_view_action">Xem góc nhìn %1$s</string>
+    <string name="map_description">Sơ đồ phòng chiếu 3D</string>
     <string name="no_matching_seats">Không có ghế phù hợp</string>
-    <string name="selected_seats">Ghế đã chọn</string>
-    <string name="selection_empty">Chạm vào sơ đồ để chọn ghế</string>
-    <string name="selection_details_empty">Ghế bạn chọn sẽ hiện ở đây.</string>
+    <string name="selection_mode_title">Chế độ chọn ghế</string>
+    <string name="select_single">Một ghế</string>
+    <string name="select_multiple">Nhiều ghế</string>
+    <string name="current_selection_mode">Chế độ chọn ghế · %1$s</string>
+    <string name="cancel_selection_mode">Hủy</string>
+    <string name="selection_empty">Chưa chọn ghế</string>
     <string name="selection_total">%1$d ghế · %2$s</string>
+    <string name="confirm_booking">Xác nhận</string>
+    <string name="booking_success">Đặt ghế thành công</string>
+    <string name="booking_done">Xong</string>
     <string name="expand_selection">Mở rộng</string>
     <string name="collapse_selection">Thu gọn</string>
     <string name="locate_seat">Định vị ghế %1$s</string>

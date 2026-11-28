@@ -8,6 +8,12 @@ final class CinemaState {
     final Set<Auditorium.Seat> selected = new LinkedHashSet<>();
     Auditorium.Type typeFilter;
     Auditorium.Status statusFilter;
+    Auditorium.Area area;
+    Auditorium.Seat previewSeat;
+    Auditorium.Seat viewer;
+    float lookYaw;
+    float lookPitch;
+    boolean multipleSeats;
 
     boolean matches(Auditorium.Seat seat) {
         return (typeFilter == null || seat.type == typeFilter)
@@ -17,7 +23,7 @@ final class CinemaState {
     int matchCount() {
         int count = 0;
         for (Auditorium.Seat seat : room.seats) {
-            if (matches(seat)) {
+            if ((area == null || seat.area == area) && matches(seat)) {
                 count++;
             }
         }
@@ -36,10 +42,25 @@ final class CinemaState {
         if (seat.status != Auditorium.Status.AVAILABLE) {
             return false;
         }
-        if (!selected.add(seat)) {
-            selected.remove(seat);
+        if (!selected.remove(seat)) {
+            if (!multipleSeats) {
+                selected.clear();
+            }
+            selected.add(seat);
         }
         return true;
+    }
+
+    void setMultipleSeats(boolean enabled) {
+        multipleSeats = enabled;
+        if (!enabled && selected.size() > 1) {
+            Auditorium.Seat latest = null;
+            for (Auditorium.Seat seat : selected) {
+                latest = seat;
+            }
+            selected.clear();
+            selected.add(latest);
+        }
     }
 
     boolean isSelected(Auditorium.Seat seat) {

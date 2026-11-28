@@ -26,4 +26,17 @@ public class AuditoriumTest {
         assertEquals(3, room.aisleCenters.length + 1);
         assertNull(room.hit(room.aisleCenters[0], room.rowY[0] + 10));
     }
+
+    @Test
+    public void areasCoverAllNineTypeAndBlockCombinations() {
+        assertEquals(9, room.areas.size());
+        int[] counts = new int[room.areas.size()];
+        for (Auditorium.Seat seat : room.seats) {
+            assertEquals(seat.type.ordinal(), seat.area.index / Auditorium.BLOCKS.length);
+            assertTrue(seat.x >= seat.area.left && seat.x + seat.width <= seat.area.right);
+            assertTrue(seat.y >= seat.area.top && seat.y + Auditorium.SEAT_DEPTH <= seat.area.bottom);
+            counts[seat.area.index]++;
+        }
+        org.junit.Assert.assertArrayEquals(new int[]{24, 48, 24, 12, 24, 12, 4, 8, 4}, counts);
+    }
 }
